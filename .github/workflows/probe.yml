@@ -1,0 +1,24 @@
+name: probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -q -U "yt-dlp[default]" youtube-transcript-api requests
+      - name: probe
+        run: |
+          V=tHSsOquoU5U
+          for C in default tv tv_simply mweb web_safari web_embedded android_vr ios web_creator; do
+            A=""; [ "$C" != default ] && A="--extractor-args youtube:player_client=$C"
+            rm -f /tmp/p*
+            out=$(timeout 90 yt-dlp --ignore-config --js-runtimes node $A --skip-download --write-auto-subs --sub-langs en-orig --sub-format vtt -o /tmp/p "https://www.youtube.com/watch?v=$V" 2>&1 | grep -E "ERROR|WARNING" | head -2 | cut -c1-160)
+            n=$(ls /tmp/p*.vtt 2>/dev/null | wc -l); echo "CLIENT $C subs=$n :: $out"; sleep 5
+          done
+          for I in inv.nadeko.net yewtu.be invidious.nerdvpn.de id.420129.xyz invidious.f5.si; do
+            code=$(curl -s -m 20 -o /tmp/inv.json -w "%{http_code}" "https://$I/api/v1/captions/$V"); echo "INV $I $code $(head -c 150 /tmp/inv.json | tr -d '\n')"
+          done
+          for P in pipedapi.kavin.rocks pipedapi.adminforge.de api.piped.private.coffee; do
+            code=$(curl -s -m 20 -o /tmp/pp.json -w "%{http_code}" "https://$P/streams/$V"); echo "PIPED $P $code $(python3 -c "import json;d=json.load(open('/tmp/pp.json'));print([s.get('code') for s in d.get('subtitles',[])][:5], d.get('error','')) " 2>&1 | tail -1 | cut -c1-150)"
+          done
