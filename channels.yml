@@ -7,8 +7,8 @@
 #   skip_minutes start scanning this far in (skips intros and pre-roll ads)
 # NEVER add Onchain Capital (Hakuna's rule). The script also refuses it by name.
 lookback_hours: 72
-max_episodes_total: 6   # episodes transcribed per day (keeps Groq usage modest)
-scan_minutes: 15        # minutes of audio transcribed per episode
+max_episodes_total: 3   # episodes transcribed per day; Groq free Whisper allows 1800 audio-seconds (30 min) per hour, shared with ClipCut
+scan_minutes: 28        # minutes of audio transcribed per episode
 picks: 5
 shows:
   - {name: "The Game with Alex Hormozi", rss: "https://rss2.flightcast.com/zz5nwp81tktx53wb8fw6qq7j.xml", youtube: AlexHormozi, min_minutes: 10, max_episodes: 1, skip_minutes: 2}

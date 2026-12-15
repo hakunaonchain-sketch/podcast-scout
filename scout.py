@@ -127,69 +127,218 @@ def cut_audio(ep, start, length, path):
         raise RuntimeError("audio download failed: " + (out.stderr.strip().splitlines() or ["empty file"])[-1][:150])
 
 
-def whisper(path):
+WHISPER_STATE = {"remaining": None, "limit": 1800.0, "at": 0.0}
+
+
+def parse_reset(s):
+    """Groq reset headers look like '2m0s', '1h2m3.5s', '450ms' or '12s'."""
+    s = (s or "").strip()
+    if not s:
+        return 0.0
+    tot = 0.0
+    for num, unit in re.findall(r"([\d.]+)(ms|h|m|s)", s):
+        tot += float(num) * {"h": 3600, "m": 60, "s": 1, "ms": 0.001}[unit]
+    return tot
+
+
+def whisper(path, seconds):
+    """Transcribe and return (words, segments). Stays under Groq's hourly audio limit, which ClipCut shares."""
     key = os.environ["GROQ_API_KEY"]
-    for attempt in range(4):
+    st = WHISPER_STATE
+    for attempt in range(6):
+        if st["remaining"] is not None:
+            est = st["remaining"] + (time.time() - st["at"]) * st["limit"] / 3600.0
+            need = seconds + float(os.environ.get("WHISPER_RESERVE_SECONDS", "120"))
+            if est < need:
+                wait_needed = (need - est) * 3600.0 / st["limit"] + 5
+                if st.get("waited", 0) + wait_needed > float(os.environ.get("WHISPER_WAIT_BUDGET_MIN", "75")) * 60:
+                    raise RuntimeError("skipped to stay within Groq's hourly Whisper limit (shared with ClipCut); will be covered another day")
+                st["waited"] = st.get("waited", 0) + wait_needed
+                wait = min(1800, (need - est) * 3600.0 / st["limit"] + 5)
+                log(f"  Whisper budget ~{est:.0f}s left this hour, waiting {wait:.0f}s so ClipCut keeps headroom")
+                time.sleep(wait)
+                st["remaining"] = None
         with open(path, "rb") as f:
             r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=300,
                               headers={"Authorization": f"Bearer {key}"},
                               files={"file": (path.name, f, "audio/mpeg")},
-                              data={"model": os.environ.get("WHISPER_MODEL", "whisper-large-v3-turbo"), "language": "en",
-                                    "response_format": "verbose_json", "timestamp_granularities[]": "word", "temperature": "0"})
+                              data=[("model", os.environ.get("WHISPER_MODEL", "whisper-large-v3-turbo")), ("language", "en"),
+                                    ("response_format", "verbose_json"), ("timestamp_granularities[]", "word"),
+                                    ("timestamp_granularities[]", "segment"), ("temperature", "0")])
+        try:
+            st["limit"] = float(r.headers.get("x-ratelimit-limit-audio-seconds", st["limit"]))
+            st["remaining"] = float(r.headers["x-ratelimit-remaining-audio-seconds"])
+            st["at"] = time.time()
+        except (KeyError, ValueError):
+            st["remaining"] = None
         if r.status_code == 429:
-            wait = min(120, float(r.headers.get("retry-after", "30") or 30) + 2)
+            wait = parse_reset(r.headers.get("retry-after")) or parse_reset(r.headers.get("x-ratelimit-reset-audio-seconds")) or 60
+            wait = min(1900, wait + 5)
             log(f"  Whisper 429, waiting {wait:.0f}s")
+            if st.get("waited", 0) + wait > float(os.environ.get("WHISPER_WAIT_BUDGET_MIN", "75")) * 60:
+                raise RuntimeError("Whisper rate limit (429) and the wait budget for this run is used up")
+            st["waited"] = st.get("waited", 0) + wait
             time.sleep(wait)
+            st["remaining"] = None
             continue
         if not r.ok:
             raise RuntimeError(f"Whisper HTTP {r.status_code}: {r.text[:150]}")
-        return r.json().get("words") or []
+        j = r.json()
+        return j.get("words") or [], j.get("segments") or []
     raise RuntimeError("Whisper rate limit (429) kept repeating")
 
 
 def transcribe(ep):
-    """Returns word list [(seconds_into_episode_audio, word)] for the scanned part of the episode."""
+    """Returns (words, starts, ends): word list [(seconds_into_episode_audio, word)] plus sentence-start/end word indexes."""
     show = ep["show"]
     skip = float(show.get("skip_minutes", 4)) * 60
-    length = float(show.get("scan_minutes", 0) or CFG.get("scan_minutes", 15)) * 60
+    length = float(show.get("scan_minutes", 0) or CFG.get("scan_minutes", 28)) * 60
     if ep["duration"] and skip + length > ep["duration"]:
         skip = max(0, ep["duration"] - length)
+        length = min(length, ep["duration"]) if ep["duration"] else length
     path = WORK / f"{ep['id']}.mp3"
     cut_audio(ep, skip, length, path)
-    ws = whisper(path)
+    ws, segs = whisper(path, length)
     ep["scanned"] = (skip, skip + length)
-    return [(skip + float(w["start"]), str(w["word"]).strip()) for w in ws if str(w.get("word", "")).strip()]
+    words, wends = [], []
+    for w in ws:
+        t = str(w.get("word", "")).strip()
+        if t:
+            words.append((skip + float(w["start"]), t))
+            wends.append(skip + float(w.get("end", w["start"])))
+    starts, ends = set(), set()
+    ABBR = re.compile(r"\b(Mr|Mrs|Ms|Dr|St|vs|etc|Jr|Sr|U\.S|Inc|No)\.$", re.I)
+
+    def punct_end(i):
+        return bool(re.search(r"[.!?][\"')\]]*$", words[i][1])) and not ABBR.search(words[i][1])
+
+    # Segment starts that continue the previous sentence (previous word has no end punctuation and no real pause)
+    # are mid-sentence splits, so they don't count as sentence starts.
+    seg_starts, seg_ends = set(), set()
+    wt = [t for t, _ in words]
+    for sg in segs:
+        a_, b_ = skip + float(sg["start"]), skip + float(sg["end"])
+        k = next((i for i, t in enumerate(wt) if t >= a_ - 0.05), None)
+        if k is not None:
+            seg_starts.add(k)
+        k2 = max((i for i, t in enumerate(wt) if wt[i] < b_ + 0.05), default=None)
+        if k2 is not None:
+            seg_ends.add(k2)
+
+    def boundary_before(i):
+        """True if word i begins a new sentence."""
+        if i == 0:
+            return True
+        if punct_end(i - 1):
+            return True
+        gap = words[i][0] - wends[i - 1]
+        return gap >= 1.0 and (i in seg_starts or words[i][1][:1].isupper())
+
+    for i in range(len(words)):
+        if boundary_before(i):
+            starts.add(i)
+            if i > 0:
+                ends.add(i - 1)
+        if punct_end(i):
+            ends.add(i)
+    for i in seg_ends:  # a segment end is a sentence end only if the next word starts a sentence
+        if i + 1 >= len(words) or (i + 1) in starts:
+            ends.add(i)
+    if words:
+        starts.add(0)
+        ends.add(len(words) - 1)
+    ep["wends"] = wends
+    return words, sorted(starts), sorted(ends)
+
+
+def snap_to_sentences(words, starts, ends, s, e):
+    """Move start back to the sentence start and end forward to the sentence end. Returns (s, e) or None."""
+    if s not in starts:
+        prev = [k for k in starts if k <= s]
+        if prev:
+            s = prev[-1]
+    if e not in ends:
+        nxt = [k for k in ends if k >= e]
+        if nxt:
+            e = nxt[0]
+    def dur(a, b):
+        return words[b][0] - words[a][0] + 0.6
+    # too long after snapping: pull the end back to an earlier sentence end, keeping the LLM's core idea if possible
+    while dur(s, e) >= 59:
+        prev = [k for k in ends if s < k < e]
+        if not prev:
+            return None
+        e = prev[-1]
+    if dur(s, e) < 15:  # too short: extend to the next sentence end
+        for k in [k for k in ends if k > e]:
+            e = k
+            if dur(s, e) >= 15:
+                break
+    if not (15 <= dur(s, e) < 60):
+        return None
+    return s, e
 
 
 # ---------------------------------------------------------------- YouTube match (listing works on GitHub; captions don't)
+YT_CACHE = {}
+
+
 def yt_uploads(handle):
+    if handle in YT_CACHE:
+        return YT_CACHE[handle]
     try:
-        out = subprocess.run(["yt-dlp", "--ignore-config", "--no-warnings", "--flat-playlist", "-I", "1:15",
+        out = subprocess.run(["yt-dlp", "--ignore-config", "--no-warnings", "--flat-playlist", "-I", "1:25",
                               "--print", "%(id)s\t%(title)s", f"https://www.youtube.com/@{handle}/videos"],
                              capture_output=True, text=True, timeout=120)
-        return [l.split("\t", 1) for l in out.stdout.strip().splitlines() if "\t" in l]
+        res = [l.split("\t", 1) for l in out.stdout.strip().splitlines() if "\t" in l]
     except Exception:  # noqa: BLE001
-        return []
+        res = []
+    YT_CACHE[handle] = res
+    return res
 
 
 def title_tokens(t):
-    stop = {"the", "a", "an", "and", "of", "to", "in", "on", "with", "for", "is", "how", "why", "what", "you", "your", "i", "my", "it", "ep", "episode"}
+    stop = {"the", "a", "an", "and", "of", "to", "in", "on", "with", "for", "is", "how", "why", "what", "you", "your", "i", "my", "it", "ep", "episode", "podcast", "part"}
     return {w for w in re.findall(r"[a-z0-9$]+", t.lower()) if w not in stop and len(w) > 1}
 
 
+def ep_numbers(t):
+    return set(re.findall(r"(?:\bep\.?|\bepisode|#)\s*(\d{1,4})\b", t.lower()))
+
+
+def guest_names(t):
+    """Capitalised name pairs in the title, e.g. 'Todd Combs', plus the name after '|' or 'with'."""
+    names = set()
+    for m in re.finditer(r"\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b", t):
+        names.add((m.group(1) + " " + m.group(2)).lower())
+    return names
+
+
 def match_youtube(ep):
+    import difflib
     handle = ep["show"].get("youtube")
     if not handle:
         return None
-    a = title_tokens(ep["title"])
-    best, best_id = 0.0, None
+    a_title = ep["title"]
+    a, a_nums, a_names = title_tokens(a_title), ep_numbers(a_title), guest_names(a_title)
+    best, best_id, best_title = 0.0, None, ""
     for vid, title in yt_uploads(handle):
         b = title_tokens(title)
-        if a and b:
-            sim = len(a & b) / min(len(a), len(b))
-            if sim > best:
-                best, best_id = sim, vid
-    return best_id if best >= 0.6 else None
+        if not a or not b:
+            continue
+        overlap = len(a & b) / min(len(a), len(b))
+        fuzzy = difflib.SequenceMatcher(None, a_title.lower(), title.lower()).ratio()
+        score = 0.6 * overlap + 0.4 * fuzzy
+        if a_nums and a_nums & ep_numbers(title):
+            score += 0.3
+        if a_names and a_names & guest_names(title):
+            score += 0.25
+        if score > best:
+            best, best_id, best_title = score, vid, title
+    if best >= 0.62:
+        log(f"  YouTube title match ({best:.2f}): {best_title[:70]}")
+        return best_id
+    return None
 
 
 # ---------------------------------------------------------------- shortlist + LLM
@@ -263,6 +412,9 @@ Find at most 2 moments that would make an exceptional standalone clip. A moment 
 - Its first 3 seconds alone are a hook: a bold claim, a number, a confession or a question that makes a finance viewer stop scrolling, and it makes sense without earlier context (it must not open with "and", "so", "but", or a "he/she/that/this/it" that points back to something earlier).
 - It is a complete thought with a payoff at the end (not cut mid-idea).
 - It has money stakes (amounts, losses, wins, deals, prices) or is a candid finance/business revelation or confession.
+- It is ENTERTAINING for a general finance viewer: real stakes (money won, lost or at risk), a surprise or counterintuitive claim, a bold prediction, or a candid personal confession or story. It must end on a clear payoff (the result, the lesson or the punchline).
+- start_phrase must be the FIRST words of a sentence, and end_phrase must be the LAST words of a sentence.
+REJECT (do not return) moments that are dry or jargon-only: portfolio allocations, fund mechanics, technical explanations, market commentary without stakes, definitions, sponsor reads, or anything a viewer would find boring without the rest of the episode.
 Never pick an ad, sponsor read, promo code or self-promotion. If nothing qualifies, return an empty list. Be strict; quality over quantity.
 
 Return JSON only:
@@ -273,7 +425,8 @@ Return JSON only:
   "why": "one line on why it will hold finance viewers",
   "platform": "TikTok, YouTube Shorts or X",
   "speaker": "the speaker's name ONLY if the excerpt or title explicitly says who is talking, else null",
-  "score": 1-10
+  "score": 1-10,
+  "kind": "stakes, surprise, confession or prediction"
 }}]}}"""
 
 
@@ -324,7 +477,7 @@ def find_phrase(words, phrase, lo, hi, from_end=False):
     return best_i + len(toks) - 1 if from_end else best_i
 
 
-def analyse(v, words, exact):
+def analyse(v, words, exact, starts=None, ends=None):
     wins = windows(words)
     if not wins:
         return []
@@ -344,8 +497,19 @@ def analyse(v, words, exact):
             if s is None or e is None or e <= s:
                 log("  dropped (quote not found verbatim in transcript):", sp[:60])
                 continue
+            if starts is not None:
+                snapped = snap_to_sentences(words, starts, ends, s, e)
+                if snapped is None:
+                    log("  dropped (can't fit 15-59s on sentence boundaries):", sp[:60])
+                    continue
+                if snapped != (s, e):
+                    log(f"  snapped to sentences: {fmt(words[s][0])} -> {fmt(words[snapped[0]][0])}, end {fmt(words[e][0])} -> {fmt(words[snapped[1]][0])}")
+                s, e = snapped
             t0 = words[s][0]
-            t1 = words[e + 1][0] if e + 1 < len(words) and words[e + 1][0] - words[e][0] < 1.5 else words[e][0] + 0.6
+            wends = v.get("wends") or []
+            t1 = wends[e] + 0.25 if e < len(wends) else words[e][0] + 0.6
+            if e + 1 < len(words):
+                t1 = min(t1, words[e + 1][0]) if words[e + 1][0] > t0 else t1
             dur = t1 - t0
             if dur >= 60 or dur < 15:
                 log(f"  dropped (length {dur:.1f}s):", sp[:60])
@@ -368,7 +532,7 @@ def analyse(v, words, exact):
                 flags.append("Speaker not named in the transcript, check on video")
             if not exact:
                 flags.append("Timestamps approximate (no word-level captions), check the cut")
-            moments.append({**v, "t0": t0, "t1": t1, "dur": dur, "hook": hook, "quote": quote,
+            moments.append({**{k: x for k, x in v.items() if k != "wends"}, "t0": t0, "t1": t1, "dur": dur, "hook": hook, "quote": quote,
                             "end_words": " ".join(w for _, w in words[max(s, e - 7):e + 1]),
                             "headline": str(m.get("headline", ""))[:80], "why": str(m.get("why", ""))[:220],
                             "platform": str(m.get("platform", ""))[:30], "score": float(m.get("score") or 0),
@@ -430,22 +594,37 @@ def main():
     # money-heavy titles first, then newest
     eps.sort(key=lambda e: (len(MONEY.findall(e["title"])), e["published"]), reverse=True)
     cap = int(CFG.get("max_episodes_total", 6))
-    skipped = eps[cap:]
+    over_cap = eps[cap:]
+    skipped = over_cap
     eps = eps[:cap]
     picks, scanned = [], 0
+    budget_skipped, dry_streak, waited = [], 0, 0.0
+    wait_budget = float(os.environ.get("WHISPER_WAIT_BUDGET_MIN", "75")) * 60
     for ep in eps:
         log(f"> {ep['channel']} | {ep['title'][:80]}")
         try:
-            words = transcribe(ep)
+            words, starts, ends = transcribe(ep)
         except Exception as e:  # noqa: BLE001
             log("  transcription failed:", e)
             failed.append(f"{ep['channel']} ({str(e)[:100]})")
             continue
         scanned += 1
+        try:
+            got_picks = analyse(ep, words, True, starts, ends)
+        except Exception as e:  # noqa: BLE001
+            log("  analysis failed:", e)
+            failed.append(f"{ep['channel']} (analysis: {str(e)[:100]})")
+            continue
+        dry_streak = 0 if got_picks else dry_streak + 1
+        # If the first two scanned episodes gave nothing usable, swap in the next-ranked episode(s) while budget allows
+        if dry_streak >= 2 and over_cap and scanned + len(budget_skipped) < cap + 2:
+            extra = over_cap.pop(0)
+            log(f"  no picks from recent episodes, adding {extra['channel']} | {extra['title'][:60]}")
+            eps.append(extra)
         a, b = ep["scanned"]
         log(f"  {len(words)} words ({fmt(a)}-{fmt(b)})")
         try:
-            got = analyse(ep, words, True)
+            got = got_picks
             log(f"  {len(got)} moment(s)")
             if got:
                 yt = match_youtube(ep)
