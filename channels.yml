@@ -1,0 +1,25 @@
+# Podcast Scout - channels to scan every morning.
+# Edit freely: one entry per channel. "handle" is the YouTube @handle (without @).
+# min_minutes skips short uploads (news clips, trailers); max_videos = newest uploads checked per channel.
+# NEVER add Onchain Capital (Hakuna's rule). The script also refuses it by name.
+lookback_hours: 72
+max_videos_total: 14
+picks: 5
+channels:
+  - {name: "Alex Hormozi", handle: AlexHormozi, min_minutes: 10, max_videos: 2}
+  - {name: "My First Million", handle: MyFirstMillionPod, min_minutes: 20, max_videos: 2}
+  - {name: "The Diary Of A CEO", handle: TheDiaryOfACEO, min_minutes: 20, max_videos: 1}
+  - {name: "All-In Podcast", handle: allin, min_minutes: 20, max_videos: 1}
+  - {name: "Bankless", handle: Bankless, min_minutes: 20, max_videos: 1}
+  - {name: "Iced Coffee Hour", handle: TheIcedCoffeeHour, min_minutes: 20, max_videos: 1}
+  - {name: "PBD Podcast", handle: PBDPodcast, min_minutes: 20, max_videos: 1}
+  - {name: "Valuetainment", handle: VALUETAINMENT, min_minutes: 10, max_videos: 1}
+  - {name: "Codie Sanchez", handle: CodieSanchezCT, min_minutes: 10, max_videos: 1}
+  - {name: "Graham Stephan", handle: GrahamStephan, min_minutes: 10, max_videos: 1}
+  - {name: "The Rich Dad Channel", handle: TheRichDadChannel, min_minutes: 15, max_videos: 1}
+  - {name: "Andrei Jikh", handle: AndreiJikh, min_minutes: 10, max_videos: 1}
+  - {name: "The Compound", handle: TheCompoundNews, min_minutes: 20, max_videos: 1}
+  - {name: "Founders (David Senra)", handle: DavidSenra, min_minutes: 20, max_videos: 1}
+  - {name: "Bloomberg Podcasts", handle: BloombergPodcasts, min_minutes: 20, max_videos: 1}
+  - {name: "CNBC (Mad Money and more)", handle: CNBC, min_minutes: 8, max_videos: 1}
+  - {name: "CNBC Television", handle: CNBCtelevision, min_minutes: 4, max_videos: 1}

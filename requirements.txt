@@ -1,0 +1,4 @@
+yt-dlp[default]
+youtube-transcript-api
+requests
+PyYAML

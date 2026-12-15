@@ -1,0 +1,51 @@
+name: daily-report
+on:
+  schedule:
+    - cron: "0 6 * * *"   # 06:00 UTC = 7:00 AM WAT (GitHub can start scheduled runs a few minutes late)
+  workflow_dispatch:
+    inputs:
+      player_clients:
+        description: "Optional yt-dlp YouTube player clients (e.g. web_safari,mweb,tv) if YouTube blocks the runner"
+        required: false
+        default: ""
+      lookback_hours:
+        description: "How far back to look for new episodes (hours)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Dry run: print the report in the log instead of sending it to Telegram"
+        type: boolean
+        default: false
+concurrency:
+  group: daily-report
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      YT_PLAYER_CLIENTS: ${{ github.event.inputs.player_clients || vars.YT_PLAYER_CLIENTS || '' }}
+      LOOKBACK_HOURS: ${{ github.event.inputs.lookback_hours || '' }}
+      DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Install
+        run: pip install -q -U -r requirements.txt && yt-dlp --version
+      - name: Build and send the report
+        run: python scout.py
+      - name: Tell Telegram if the job itself crashed
+        if: failure() && env.DRY_RUN != '1'
+        run: |
+          curl -s -o /dev/null -w "%{http_code}\n" "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=🎙 Podcast Scout: today's run failed before the report could be sent. Open the Actions tab in the podcast-scout repo for details."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: report-debug, path: work/picks.json, retention-days: 7, if-no-files-found: ignore }
