@@ -269,11 +269,8 @@ def snap_to_sentences(words, starts, ends, s, e):
         if not prev:
             return None
         e = prev[-1]
-    if dur(s, e) < 15:  # too short: extend to the next sentence end
-        for k in [k for k in ends if k > e]:
-            e = k
-            if dur(s, e) >= 15:
-                break
+    if dur(s, e) < 15:
+        return None  # too short to be a clip; don't pad it with unrelated sentences
     if not (15 <= dur(s, e) < 60):
         return None
     return s, e
@@ -473,8 +470,28 @@ def find_phrase(words, phrase, lo, hi, from_end=False):
         if hits > best or (hits == best and from_end and best_i is not None):
             best, best_i = hits, p
     if best_i is None or best < 0.7 * len(toks):
-        return None
-    return best_i + len(toks) - 1 if from_end else best_i
+        # the LLM sometimes quotes only part of a phrase; fall back to fuzzy alignment
+        import difflib
+        span = len(toks)
+        fb, fp = 0.0, None
+        for p in range(lo, max(lo, hi - 2)):
+            r = difflib.SequenceMatcher(None, toks, nw[p:p + span], autojunk=False).ratio()
+            if r > fb or (r == fb and from_end and fp is not None):
+                fb, fp = r, p
+        if fp is None or fb < 0.75:
+            return None
+        best_i = fp
+    if from_end:
+        # last phrase word: walk the phrase against the transcript to find where it really ends
+        j, last = 0, best_i
+        for k in range(best_i, min(len(nw), best_i + len(toks) + 3)):
+            if j < len(toks) and nw[k] == toks[j]:
+                j += 1
+                last = k
+                if j == len(toks):
+                    break
+        return last if j >= 0.6 * len(toks) else best_i + len(toks) - 1
+    return best_i
 
 
 def analyse(v, words, exact, starts=None, ends=None):
@@ -532,6 +549,9 @@ def analyse(v, words, exact, starts=None, ends=None):
                 flags.append("Speaker not named in the transcript, check on video")
             if not exact:
                 flags.append("Timestamps approximate (no word-level captions), check the cut")
+            first = norm(words[s][1])
+            if first in ("and", "but", "so", "because", "this", "that", "these", "those", "he", "she", "they", "it"):
+                flags.append(f"Opens with '{words[s][1]}', which may point back to earlier context; check the opening")
             moments.append({**{k: x for k, x in v.items() if k != "wends"}, "t0": t0, "t1": t1, "dur": dur, "hook": hook, "quote": quote,
                             "end_words": " ".join(w for _, w in words[max(s, e - 7):e + 1]),
                             "headline": str(m.get("headline", ""))[:80], "why": str(m.get("why", ""))[:220],
