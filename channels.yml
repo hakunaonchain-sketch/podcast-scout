@@ -1,25 +1,32 @@
-# Podcast Scout - channels to scan every morning.
-# Edit freely: one entry per channel. "handle" is the YouTube @handle (without @).
-# min_minutes skips short uploads (news clips, trailers); max_videos = newest uploads checked per channel.
+# Podcast Scout - shows to scan every morning.
+# Edit freely, one entry per show:
+#   rss          the podcast's public RSS feed (find it at https://podcasts.apple.com or via the iTunes search API)
+#   youtube      the show's YouTube @handle (without @), used only to find the matching video link
+#   min_minutes  skip episodes shorter than this (trailers, short updates)
+#   max_episodes newest episodes per show to consider
+#   skip_minutes start scanning this far in (skips intros and pre-roll ads)
 # NEVER add Onchain Capital (Hakuna's rule). The script also refuses it by name.
 lookback_hours: 72
-max_videos_total: 14
+max_episodes_total: 6   # episodes transcribed per day (keeps Groq usage modest)
+scan_minutes: 15        # minutes of audio transcribed per episode
 picks: 5
-channels:
-  - {name: "Alex Hormozi", handle: AlexHormozi, min_minutes: 10, max_videos: 2}
-  - {name: "My First Million", handle: MyFirstMillionPod, min_minutes: 20, max_videos: 2}
-  - {name: "The Diary Of A CEO", handle: TheDiaryOfACEO, min_minutes: 20, max_videos: 1}
-  - {name: "All-In Podcast", handle: allin, min_minutes: 20, max_videos: 1}
-  - {name: "Bankless", handle: Bankless, min_minutes: 20, max_videos: 1}
-  - {name: "Iced Coffee Hour", handle: TheIcedCoffeeHour, min_minutes: 20, max_videos: 1}
-  - {name: "PBD Podcast", handle: PBDPodcast, min_minutes: 20, max_videos: 1}
-  - {name: "Valuetainment", handle: VALUETAINMENT, min_minutes: 10, max_videos: 1}
-  - {name: "Codie Sanchez", handle: CodieSanchezCT, min_minutes: 10, max_videos: 1}
-  - {name: "Graham Stephan", handle: GrahamStephan, min_minutes: 10, max_videos: 1}
-  - {name: "The Rich Dad Channel", handle: TheRichDadChannel, min_minutes: 15, max_videos: 1}
-  - {name: "Andrei Jikh", handle: AndreiJikh, min_minutes: 10, max_videos: 1}
-  - {name: "The Compound", handle: TheCompoundNews, min_minutes: 20, max_videos: 1}
-  - {name: "Founders (David Senra)", handle: DavidSenra, min_minutes: 20, max_videos: 1}
-  - {name: "Bloomberg Podcasts", handle: BloombergPodcasts, min_minutes: 20, max_videos: 1}
-  - {name: "CNBC (Mad Money and more)", handle: CNBC, min_minutes: 8, max_videos: 1}
-  - {name: "CNBC Television", handle: CNBCtelevision, min_minutes: 4, max_videos: 1}
+shows:
+  - {name: "The Game with Alex Hormozi", rss: "https://rss2.flightcast.com/zz5nwp81tktx53wb8fw6qq7j.xml", youtube: AlexHormozi, min_minutes: 10, max_episodes: 1, skip_minutes: 2}
+  - {name: "My First Million", rss: "https://feeds.megaphone.fm/HS2300184645", youtube: MyFirstMillionPod, min_minutes: 20, max_episodes: 1, skip_minutes: 4}
+  - {name: "The Diary Of A CEO", rss: "https://rss2.flightcast.com/xmsftuzjjykcmqwolaqn6mdn", youtube: TheDiaryOfACEO, min_minutes: 20, max_episodes: 1, skip_minutes: 6}
+  - {name: "All-In Podcast", rss: "https://rss.libsyn.com/shows/254861/destinations/1928300.xml", youtube: allin, min_minutes: 20, max_episodes: 1, skip_minutes: 3}
+  - {name: "Bankless", rss: "https://feeds.flightcast.com/p83fuj0y0u58o82l41xei7zo.xml", youtube: Bankless, min_minutes: 20, max_episodes: 1, skip_minutes: 4}
+  - {name: "The Iced Coffee Hour", rss: "https://rss.pdrl.fm/4c73a3/feeds.megaphone.fm/IMP2294070354", youtube: TheIcedCoffeeHour, min_minutes: 20, max_episodes: 1, skip_minutes: 5}
+  - {name: "PBD Podcast", rss: "https://feeds.megaphone.fm/pbdpodcast", youtube: PBDPodcast, min_minutes: 20, max_episodes: 1, skip_minutes: 5}
+  - {name: "Valuetainment", rss: "https://anchor.fm/s/2714310c/podcast/rss", youtube: VALUETAINMENT, min_minutes: 10, max_episodes: 1, skip_minutes: 1}
+  - {name: "BigDeal (Codie Sanchez)", rss: "https://feeds.megaphone.fm/bigdeal", youtube: CodieSanchezCT, min_minutes: 15, max_episodes: 1, skip_minutes: 3}
+  - {name: "Rich Dad Radio Show", rss: "https://rss.libsyn.com/shows/585625/destinations/5081130.xml", youtube: TheRichDadChannel, min_minutes: 15, max_episodes: 1, skip_minutes: 3}
+  - {name: "Andrei Jikh", rss: "https://feeds.megaphone.fm/andrei-jikh", youtube: AndreiJikh, min_minutes: 10, max_episodes: 1, skip_minutes: 1}
+  - {name: "The Compound and Friends", rss: "https://feeds.megaphone.fm/TCP4771071679", youtube: TheCompoundNews, min_minutes: 20, max_episodes: 1, skip_minutes: 4}
+  - {name: "Animal Spirits", rss: "https://feeds.megaphone.fm/TCP6464651487", youtube: TheCompoundNews, min_minutes: 20, max_episodes: 1, skip_minutes: 4}
+  - {name: "Founders (David Senra)", rss: "https://feeds.megaphone.fm/DSLLC6297708582", youtube: DavidSenra, min_minutes: 20, max_episodes: 1, skip_minutes: 3}
+  - {name: "Prof G Markets", rss: "https://feeds.megaphone.fm/profgmarkets", min_minutes: 15, max_episodes: 1, skip_minutes: 3}
+  - {name: "Invest Like the Best", rss: "https://feeds.megaphone.fm/CLS2859450455", min_minutes: 20, max_episodes: 1, skip_minutes: 4}
+  - {name: "We Study Billionaires", rss: "https://feeds.megaphone.fm/PPLLC8974708240", min_minutes: 20, max_episodes: 1, skip_minutes: 4}
+  - {name: "The Ramsey Show", rss: "https://feeds.megaphone.fm/RM4031649020", youtube: ramseyshow, min_minutes: 20, max_episodes: 1, skip_minutes: 6}
+  - {name: "Odd Lots (Bloomberg)", rss: "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/8a94442e-5a74-4fa2-8b8d-ae27003a8d6b/982f5071-765c-403d-969d-ae27003a8d83/podcast.rss", min_minutes: 20, max_episodes: 1, skip_minutes: 3}

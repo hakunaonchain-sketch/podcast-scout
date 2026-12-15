@@ -1,4 +1,3 @@
-yt-dlp[default]
-youtube-transcript-api
+yt-dlp
 requests
 PyYAML
